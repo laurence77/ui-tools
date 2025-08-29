@@ -1,0 +1,12 @@
+# Moved from inline style to satisfy no-inline-styles hint
+# Build watcher placeholder (kept hidden-sized and out of layout)
+# If unwanted, this element can also be removed.
+#__next-build-watcher {
+  position: fixed;
+  bottom: 10px;
+  right: 20px;
+  width: 0;
+  height: 0;
+  z-index: 99999;
+}
+

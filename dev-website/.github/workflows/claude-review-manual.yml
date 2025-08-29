@@ -1,0 +1,94 @@
+name: Manual Claude Review
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to review
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # Pause switch — skip jobs when FREEZE exists
+  .freeze_guard: &freeze_guard
+    if: ${{ hashFiles(".github/FREEZE") == "" }}
+  review:
+    <<: *freeze_guard
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_MODEL: ${{ secrets.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch PR refs and build diff
+        id: diff
+        run: |
+          set -euo pipefail
+          PR=${{ inputs.pr }}
+          git fetch origin "pull/${PR}/head:prhead"
+          curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/pulls/${PR}" > pr.json
+          BASE=$(jq -r '.base.ref' pr.json)
+          echo "base=$BASE" >> $GITHUB_OUTPUT
+          git fetch origin "$BASE:$BASE" --depth=1 || true
+          git diff --unified=0 "origin/$BASE"...prhead > diff.patch || true
+          if [ ! -s diff.patch ]; then echo "No changes detected in diff." > diff.patch; fi
+          head -c 60000 diff.patch > diff.trunc.patch
+
+      - name: AI review (Claude)
+        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          read -r -d '' PROMPT <<'EOF'
+          You are an AI code reviewer (Claude). Review the unified diff below and provide:
+          - Summary of changes
+          - Risks/bugs/edge cases
+          - Security and performance issues
+          - Actionable suggestions
+          Keep it concise with clear bullets. Reference filenames:lines from diff headers when useful.
+          EOF
+          BODY=$(jq -n --arg content "${PROMPT}\n\n\`\`\`diff\n$(cat diff.trunc.patch)\n\`\`\`" '{
+            model: env.ANTHROPIC_MODEL,
+            max_tokens: 1500,
+            messages: [{role: "user", content: $content}]
+          }')
+          curl -sS https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$BODY" > claude_raw.json
+          jq -r '.content[]? | select(.type=="text") | .text' claude_raw.json | sed -n '1,999p' > review.md
+
+      - name: Post PR comment (Claude)
+        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('review.md','utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ inputs.pr }},
+              body: `Claude Review\n\n${body}`
+            });
+
+      - name: Skipped notice
+        if: ${{ env.ANTHROPIC_API_KEY == '' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ inputs.pr }},
+              body: "Claude Review: ANTHROPIC_API_KEY not set; manual review skipped."
+            });

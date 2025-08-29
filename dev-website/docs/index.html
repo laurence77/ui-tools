@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dev Website — Previews</title>
+    <meta name="description" content="Links to previews for each site folder." />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <h1>Dev Website</h1>
+      <p class="tagline">UI components and websites under development</p>
+    </header>
+
+    <main class="container">
+      <section>
+        <h2>Previews</h2>
+        <ul class="previews">
+          <li class="preview-card">
+            <a class="preview-link" href="./ui-tools/">
+              <img class="thumb" src="./assets/ui-tools.svg" alt="UI Tools thumbnail" width="96" height="72" />
+              <div class="meta">
+                <div class="title">UI Tools Preview</div>
+                <p class="muted">Interactive components, CSS experiments, and small UI demos.</p>
+              </div>
+            </a>
+          </li>
+          <li class="preview-card">
+            <a class="preview-link" href="./websites/laurence-adaline-ai-test-website/">
+              <img class="thumb" src="./websites/laurence-adaline-ai-test-website/images/hero-product-shot.png" alt="Adaline test site thumbnail" width="96" height="72" />
+              <div class="meta">
+                <div class="title">Adaline Test Site Preview</div>
+                <p class="muted">Static snapshot of the Adaline AI test website for reference.</p>
+              </div>
+            </a>
+          </li>
+        </ul>
+        <p class="muted">These links work on GitHub Pages; locally, open the HTML files directly.</p>
+      </section>
+
+      <section>
+        <h2>About</h2>
+        <p>
+          This landing page is deployed to GitHub Pages. The workflow also
+          publishes any top-level folder with an <code>index.html</code> as a
+          dedicated preview path.
+        </p>
+      </section>
+
+      <section>
+        <h2>Utilities</h2>
+        <ul>
+          <li><a href="./404.html">404 test</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <small>© <span id="year"></span> Dev Website. Work in progress.</small>
+    </footer>
+    <script>document.getElementById('year').textContent = new Date().getFullYear();</script>
+  </body>
+  </html>

@@ -1,0 +1,163 @@
+name: Codex AI Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # Pause switch — skip jobs when FREEZE exists
+  .freeze_guard: &freeze_guard
+    if: ${{ hashFiles(".github/FREEZE") == "" }}
+  review:
+    <<: *freeze_guard
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ secrets.OPENAI_MODEL || 'gpt-4o-mini' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gather diff
+        run: |
+          set -euo pipefail
+          BASE="${{ github.base_ref || 'main' }}"
+          git fetch origin "$BASE:$BASE" --depth=1 || true
+          git diff --unified=0 "origin/$BASE"...HEAD > diff.patch || true
+          if [ ! -s diff.patch ]; then echo "No changes detected in diff." > diff.patch; fi
+          head -c 60000 diff.patch > diff.trunc.patch
+
+      - name: AI review (OpenAI)
+        id: ai
+        if: ${{ env.OPENAI_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          read -r -d '' PROMPT <<'EOF'
+          You are an AI code reviewer. Review the unified diff below and provide:
+          - Summary of changes
+          - Risks/bugs and edge cases
+          - Security and performance concerns
+          - Actionable suggestions
+          Keep it concise. Use bullets. Reference filenames:lines from diff headers when useful.
+          EOF
+          BODY=$(jq -n --arg content "${PROMPT}\n\n\`\`\`diff\n$(cat diff.trunc.patch)\n\`\`\`" '{
+            model: env.OPENAI_MODEL,
+            messages: [{role: "user", content: $content}],
+            temperature: 0.2
+          }')
+          curl -sS https://api.openai.com/v1/chat/completions \
+            -H "Authorization: Bearer $OPENAI_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$BODY" > ai_raw.json
+          jq -r '.choices[0].message.content // "No response"' ai_raw.json > review.md
+
+      - name: Post PR comment (AI review)
+        if: steps.ai.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('review.md','utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `Codex AI Review\n\n${body}`
+            });
+
+      - name: Post PR comment (skipped)
+        if: ${{ env.OPENAI_API_KEY == '' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: "Codex AI Review: OPENAI_API_KEY not set in repo secrets. Skipping AI review."
+            });
+
+  claude-review:
+    <<: *freeze_guard
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_MODEL: ${{ secrets.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gather diff
+        run: |
+          set -euo pipefail
+          BASE="${{ github.base_ref || 'main' }}"
+          git fetch origin "$BASE:$BASE" --depth=1 || true
+          git diff --unified=0 "origin/$BASE"...HEAD > diff.patch || true
+          if [ ! -s diff.patch ]; then echo "No changes detected in diff." > diff.patch; fi
+          head -c 60000 diff.patch > diff.trunc.patch
+
+      - name: AI review (Anthropic Claude)
+        id: claude
+        if: ${{ env.ANTHROPIC_API_KEY != '' }}
+        run: |
+          set -euo pipefail
+          read -r -d '' PROMPT <<'EOF'
+          You are an AI code reviewer (Claude). Review the unified diff below and provide:
+          - Summary of changes
+          - Risks/bugs/edge cases
+          - Security and performance issues
+          - Actionable suggestions
+          Keep it concise with clear bullets. Reference filenames:lines from diff headers when useful.
+          EOF
+          BODY=$(jq -n --arg content "${PROMPT}\n\n\`\`\`diff\n$(cat diff.trunc.patch)\n\`\`\`" '{
+            model: env.ANTHROPIC_MODEL,
+            max_tokens: 1500,
+            messages: [{role: "user", content: $content}]
+          }')
+          curl -sS https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "content-type: application/json" \
+            -d "$BODY" > claude_raw.json
+          # Extract first text block
+          jq -r '.content[]? | select(.type=="text") | .text' claude_raw.json | sed -n '1,999p' > claude_review.md
+
+      - name: Post PR comment (Claude review)
+        if: steps.claude.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('claude_review.md','utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `Claude AI Review\n\n${body}`
+            });
+
+      - name: Post PR comment (Claude skipped)
+        if: ${{ env.ANTHROPIC_API_KEY == '' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: "Claude AI Review: ANTHROPIC_API_KEY not set in repo secrets. Skipping AI review."
+            });

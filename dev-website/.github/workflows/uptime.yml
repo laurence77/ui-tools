@@ -1,0 +1,34 @@
+name: Uptime checks
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  # Pause switch — skip jobs when FREEZE exists
+  .freeze_guard: &freeze_guard
+    if: ${{ hashFiles(".github/FREEZE") == "" }}
+  ping:
+    <<: *freeze_guard
+    name: Ping preview URLs
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        url:
+          - https://laurence77.github.io/dev-website/
+          - https://laurence77.github.io/dev-website/ui-tools/
+          - https://laurence77.github.io/dev-website/websites/laurence-adaline-ai-test-website/
+    steps:
+      - name: Check ${{ matrix.url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$(curl -s -L -o /dev/null -w '%{http_code}' "${{ matrix.url }}")
+          echo "HTTP ${code} for ${{ matrix.url }}"
+          # Accept 2xx and 3xx codes as healthy
+          if [[ ! "$code" =~ ^2|3 ]]; then
+            echo "Unhealthy: ${{ matrix.url }} returned ${code}" >&2
+            exit 1
+          fi

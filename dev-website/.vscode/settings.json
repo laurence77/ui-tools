@@ -1,0 +1,7 @@
+{
+  // Reduce noisy hints on large static snapshots
+  "webhint.ignore": [
+    "**/websites/laurence-adaline-ai-test-website/index.static.html"
+  ]
+}
+

@@ -1,0 +1,103 @@
+name: Deploy static site to Pages
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  # Pause switch — skip jobs when FREEZE exists
+  .freeze_guard: &freeze_guard
+    if: ${{ hashFiles(".github/FREEZE") == "" }}
+  deploy:
+    <<: *freeze_guard
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Build publish directory with previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p public
+          if [ -d docs ]; then rsync -a docs/ public/; fi
+          for d in */ ; do
+            case "$d" in 
+              docs/|.github/|public/|tmp-pages-push/|.git/) continue;;
+            esac
+            if [ -f "$d/index.html" ]; then
+              echo "Including preview for $d"
+              rsync -a "$d" "public/$d"
+            fi
+          done
+          # Include nested websites folder so sub-sites get published too
+          if [ -d websites ]; then
+            rsync -a websites/ public/websites/
+          fi
+
+      - name: Compute repo name for path rewrites
+        shell: bash
+        run: |
+          echo "REPO_NAME=${GITHUB_REPOSITORY#*/}" >> "$GITHUB_ENV"
+          echo "BASE=/${GITHUB_REPOSITORY#*/}/websites/laurence-adaline-ai-test-website" >> "$GITHUB_ENV"
+
+      - name: Rewrite absolute URLs in nested site (adaline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="public/websites/laurence-adaline-ai-test-website"
+          BASE="/${REPO_NAME}/websites/laurence-adaline-ai-test-website"
+          if [ -d "$TARGET" ]; then
+            echo "Rewriting absolute URLs under $TARGET to base $BASE"
+            # If a static fallback exists, use it as index
+            [ -f "$TARGET/index.static.html" ] && cp -f "$TARGET/index.static.html" "$TARGET/index.html"
+
+            ESC_BASE=$(printf '%s\n' "$BASE" | sed -e 's/[\/&]/\\&/g')
+
+            fix_file() {
+              f="$1"
+              # Normalize Next.js image optimizer URLs to direct static media files
+              sed -E -i 's#/_next/image\?url=%2F_next%2Fstatic%2Fmedia/([^"&)]+)[^"\)]*#/_next/static/media/\1#g' "$f" || true
+              # Normalize imagesrcset optimizer URLs
+              sed -E -i 's#(imagesrcset=")/_next/image\?url=%2F_next%2Fstatic%2Fmedia/([^"&]+)[^"]*#\1/_next/static/media/\2#g' "$f" || true
+              # Drop preload links to optimizer
+              sed -E -i '/<link[^>]+rel="preload"[^>]+_next\/image/d' "$f" || true
+              # Prefix absolute paths (best effort)
+              sed -E -i "s#(href|src)=\"/#\\1=\"${ESC_BASE}/#g" "$f" || true
+              sed -E -i "s#(content|srcset|imagesrcset)=\"/#\\1=\"${ESC_BASE}/#g" "$f" || true
+              sed -E -i "s#poster=\"/#poster=\"${ESC_BASE}/#g" "$f" || true
+              sed -E -i "s#url\(/#url(${ESC_BASE}/#g" "$f" || true
+              # Collapse double prefixes
+              sed -E -i "s#(${ESC_BASE}/)+#${ESC_BASE}/#g" "$f" || true
+            }
+
+            export -f fix_file
+            export ESC_BASE
+            find "$TARGET" -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' \) -print0 \
+              | xargs -0 -I{} bash -lc 'fix_file "{}"'
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
