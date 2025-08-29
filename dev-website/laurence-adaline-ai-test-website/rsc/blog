@@ -1,0 +1,2 @@
+1:I["(app-pages-browser)/./node_modules/next/dist/client/components/not-found-error.js",[["app-pages-browser","static/chunks/app-pages-internals.js"]],"NotFound"]
+0:["$","div",null,{"className":"min-h-screen flex flex-col items-center justify-center","children":[["$","h1",null,{"className":"text-2xl font-bold mb-4","children":"404 - Page Not Found"}],["$","p",null,{"children":"The blog page you're looking for doesn't exist."}],["$","a",null,{"href":"/","className":"mt-4 text-blue-600 hover:text-blue-800","children":"← Back to Home"}]]}]
